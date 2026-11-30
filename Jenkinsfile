@@ -10,7 +10,7 @@ pipeline {
     environment {
         AWS_REGION = 'ap-southeast-2'
         ECR_REPO   = 'aws-devops-app'
-        EKS_CLUSTER = 'aws-devops-eks'
+        EKS_CLUSTER = 'prod-eks'
         IMAGE_TAG  = "${BUILD_NUMBER}"
     }
 
