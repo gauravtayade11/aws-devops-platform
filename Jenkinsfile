@@ -159,6 +159,51 @@ stage('Deploy to EKS (Helm)') {
     }
 }
 
+stage('Smoke Test') {
+    steps {
+        sh '''
+            set -e
+
+            rollback() {
+              echo "SMOKE TEST FAILED"
+              REVS=$(helm history aws-devops-app -n default | tail -n +2 | wc -l)
+              if [ "$REVS" -gt 1 ]; then
+                echo "Rolling back to the previous Helm revision"
+                helm rollback aws-devops-app -n default --wait --timeout 5m
+              else
+                echo "No previous revision to roll back to"
+              fi
+              exit 1
+            }
+
+            # retry for ~2 minutes: a new ALB and its targets take time to turn healthy
+            check() {
+              for i in $(seq 1 12); do
+                if curl -fsS --max-time 10 "$1"; then echo; return 0; fi
+                sleep 10
+              done
+              return 1
+            }
+
+            # wait up to 5 minutes for the controller to publish the ALB address
+            ALB=""
+            for i in $(seq 1 30); do
+              ALB=$(kubectl get ingress aws-devops-app -n default \
+                -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)
+              [ -n "$ALB" ] && break
+              sleep 10
+            done
+            [ -n "$ALB" ] || { echo "Ingress has no ALB address"; rollback; }
+            echo "ALB: $ALB"
+
+            check "http://$ALB/actuator/health" || rollback
+            check "http://$ALB/db-check"        || rollback
+
+            echo "Smoke test passed"
+        '''
+    }
+}
+
     }
 
     post {

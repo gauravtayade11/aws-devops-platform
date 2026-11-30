@@ -10,6 +10,12 @@ service:
   port: 80
   targetPort: 8080
 
+rollout:
+  maxUnavailable: 0      # keep old pods serving until the new one is ready
+  maxSurge: 1            # needs one free pod slot on the node during the update
+  minReadySeconds: 10
+  revisionHistoryLimit: 5
+
 probes:
   path: /actuator/health
   readinessDelay: 15

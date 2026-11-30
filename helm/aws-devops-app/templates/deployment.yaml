@@ -8,6 +8,13 @@ metadata:
     app: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: {{ .Values.rollout.revisionHistoryLimit }}
+  minReadySeconds: {{ .Values.rollout.minReadySeconds }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: {{ .Values.rollout.maxUnavailable }}
+      maxSurge: {{ .Values.rollout.maxSurge }}
   selector:
     matchLabels:
       app: {{ .Release.Name }}
@@ -51,6 +58,14 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+
+          # Gives Spring time to start (up to 150s) before readiness/liveness begin
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.path }}
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
 
           readinessProbe:
             httpGet:
