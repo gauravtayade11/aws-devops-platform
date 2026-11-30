@@ -24,6 +24,11 @@ db:
   port: "5432"
   name: appdb  # database name
 
+ingress:
+  enabled: true
+  securityGroups: ""   # sg id of prod-alb-sg (terraform: aws_security_group.alb), e.g. "sg-0123456789abcdef0"
+  subnets: ""          # optional: public subnet ids; leave empty to auto-discover via the kubernetes.io/role/elb tag
+
 serviceAccount:
   create: true
   name: aws-devops-app

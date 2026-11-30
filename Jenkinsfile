@@ -14,6 +14,19 @@ pipeline {
         IMAGE_TAG  = "${BUILD_NUMBER}"
     }
 
+    parameters {
+        booleanParam(
+            name: 'DEPLOY_ONLY',
+            defaultValue: false,
+            description: 'Skip build, test, image build and push. Only run the Helm deploy with an image already in ECR.'
+        )
+        string(
+            name: 'DEPLOY_TAG',
+            defaultValue: '',
+            description: 'Image tag to deploy when DEPLOY_ONLY is checked. Leave empty to redeploy the tag currently running in the cluster.'
+        )
+    }
+
     options {
         timestamps()
         disableConcurrentBuilds()
@@ -37,17 +50,54 @@ pipeline {
 
                     env.REGISTRY = "${env.AWS_ACCOUNT_ID}.dkr.ecr.${env.AWS_REGION}.amazonaws.com"
                     env.IMAGE = "${env.REGISTRY}/${env.ECR_REPO}:${env.IMAGE_TAG}"
+
+                    // Tag the deploy stage will use: the new build, or an existing image for deploy-only runs.
+                    env.DEPLOY_IMAGE_TAG = env.IMAGE_TAG
+
+                    if (params.DEPLOY_ONLY) {
+                        def tag = params.DEPLOY_TAG?.trim()
+
+                        if (!tag) {
+                            // Reuse the tag currently running in the cluster
+                            tag = sh(
+                                script: '''
+                                    aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER" >/dev/null
+                                    kubectl get deployment aws-devops-app -n default \
+                                      -o jsonpath='{.spec.template.spec.containers[0].image}' | awk -F: '{print $NF}'
+                                ''',
+                                returnStdout: true
+                            ).trim()
+                        }
+
+                        if (!tag) {
+                            error('DEPLOY_ONLY: no DEPLOY_TAG given and no running deployment found to take a tag from.')
+                        }
+
+                        if (!(tag ==~ /^[A-Za-z0-9_.-]{1,128}$/)) {
+                            error("DEPLOY_ONLY: '${tag}' is not a valid image tag.")
+                        }
+
+                        // Fail early if the image is not in ECR
+                        sh """
+                            aws ecr describe-images --region "\$AWS_REGION" \
+                              --repository-name "\$ECR_REPO" --image-ids imageTag=${tag} >/dev/null
+                        """
+
+                        env.DEPLOY_IMAGE_TAG = tag
+                    }
                 }
 
                 sh '''
                     echo "AWS Account: $AWS_ACCOUNT_ID"
                     echo "Region: $AWS_REGION"
-                    echo "Image: $IMAGE"
+                    echo "Deploy only: $DEPLOY_ONLY"
+                    echo "Image tag to deploy: $DEPLOY_IMAGE_TAG"
                 '''
             }
         }
 
         stage('Build and Test') {
+            when { expression { !params.DEPLOY_ONLY } }
             steps {
                 sh 'mvn -B clean verify'
             }
@@ -60,12 +110,14 @@ pipeline {
         }
 
         stage('Docker Build') {
+            when { expression { !params.DEPLOY_ONLY } }
             steps {
                 sh 'docker build -t "$IMAGE" .'
             }
         }
 
         stage('Push to ECR') {
+            when { expression { !params.DEPLOY_ONLY } }
             steps {
                 sh '''
                     aws ecr get-login-password --region "$AWS_REGION" |
@@ -91,7 +143,7 @@ stage('Deploy to EKS (Helm)') {
             helm upgrade --install aws-devops-app helm/aws-devops-app \
               --namespace default \
               --set-string image.repository="$REGISTRY/$ECR_REPO" \
-              --set-string image.tag="$IMAGE_TAG" \
+              --set-string image.tag="$DEPLOY_IMAGE_TAG" \
               --wait \
               --atomic \
               --timeout 5m
@@ -111,7 +163,7 @@ stage('Deploy to EKS (Helm)') {
 
     post {
         success {
-            echo "Successfully pushed ${IMAGE}"
+            echo "Successfully deployed ${env.DEPLOY_IMAGE_TAG}"
         }
 
         failure {
@@ -119,7 +171,7 @@ stage('Deploy to EKS (Helm)') {
         }
 
         always {
-            sh 'docker image rm "$IMAGE" || true'
+            sh 'if [ "$DEPLOY_ONLY" != "true" ]; then docker image rm "$IMAGE" || true; fi'
             cleanWs()
         }
     }
