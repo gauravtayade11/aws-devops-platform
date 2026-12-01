@@ -18,6 +18,6 @@ db:
   name: appdb   # separate database on the same RDS instance
 
 ingress:
-  enabled: false
+  enabled: true
   securityGroups: ""   # prod-alb-sg ID
   subnets: ""
