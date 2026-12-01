@@ -1,0 +1,23 @@
+# Staging overrides. Layered on top of values.yaml: helm upgrade -f values-staging.yaml
+# Only list what differs from values.yaml.
+
+replicaCount: 1
+
+rollout:
+  maxUnavailable: 0
+  maxSurge: 1
+  minReadySeconds: 5
+
+aws:
+  # created by scripts/create-env-dbs.sh
+  dbSecretName: "stage-db-creds"
+
+db:
+  host: "prod-postgres.c782a806yan3.ap-southeast-2.rds.amazonaws.com"   # RDS endpoint (same instance as prod)
+  port: "5432"
+  name: appdb   # separate database on the same RDS instance
+
+ingress:
+  enabled: false
+  securityGroups: ""   # prod-alb-sg ID
+  subnets: ""
